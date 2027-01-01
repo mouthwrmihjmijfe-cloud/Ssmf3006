@@ -1,10 +1,32 @@
 {
   "log": {
-    "loglevel": "info"
+    "loglevel": "warning"
   },
   "inbounds": [
     {
+      "tag": "vless-main",
       "port": PORT_PLACEHOLDER,
+      "listen": "0.0.0.0",
+      "protocol": "vless",
+      "settings": {
+        "clients": [
+          {
+            "id": "36459fd0-0c89-4733-b20e-067ffc341bd2",
+            "level": 0
+          }
+        ],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "ws",
+        "wsSettings": {
+          "path": "/TG-@BN_DZ"
+        }
+      }
+    },
+    {
+      "tag": "vless-8080",
+      "port": 8080,
       "listen": "0.0.0.0",
       "protocol": "vless",
       "settings": {
