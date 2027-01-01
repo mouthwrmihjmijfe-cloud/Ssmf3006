@@ -1,20 +1,28 @@
 applications:
   vless:
     type: "python:3.12"
+    variables:
+      env:
+        PLAYWRIGHT_BROWSERS_PATH: /app/pw
+    mounts:
+      "data":
+        source: storage
+        source_path: data
     hooks:
       build: |
         set -e
-        curl -fsSL -o xray.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip
-        python3 -m zipfile -e xray.zip xray_bin
-        mv xray_bin/xray ./xray
-        chmod +x ./xray
-        rm -rf xray.zip xray_bin
+        pip install -r requirements.txt
+        python3 -m playwright install chromium
     web:
       upstream:
         socket_family: tcp
         protocol: http
       commands:
-        start: "sh start.sh"
+        start: "mkdir -p /tmp/www && python3 -m http.server $PORT --directory /tmp/www"
+    workers:
+      bot:
+        commands:
+          start: "cd data && python3 ../108754.py"
 
 routes:
   "https://{default}/":
