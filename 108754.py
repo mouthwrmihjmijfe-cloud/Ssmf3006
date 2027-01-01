@@ -1,9 +1,4 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*
-🇩🇿 Mo7a Cloud Service — VIP Edition v19 (Fast Skip + Quota Fix)
-- تخطي أسرع لشاشات الترحيب / API.
-- تقليص زمن النشر مع الحفاظ على كل الوظائف.
-- إيقاف فوري عند Quota Exceeded
+
 
 import asyncio
 import html
