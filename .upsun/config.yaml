@@ -1,5 +1,3 @@
-version: 1
-
 applications:
   vless:
     type: "python:3.12"
