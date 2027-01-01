@@ -1105,20 +1105,27 @@ async def _watchdog(timeout_seconds, target_chat_id):
 # ══════════════════════════════════════════════════════════════
 # إدارة الحالة
 # ══════════════════════════════════════════════════════════════
-user_states = {}
-user_temp_data = {}
+SESSIONS_DB = "sessions.json"
+_sessions = load_json(SESSIONS_DB, {})
+user_states = _sessions.get("states", {})
+user_temp_data = _sessions.get("temp", {})
 is_busy = False
+
+def save_sessions():
+    save_json(SESSIONS_DB, {"states": user_states, "temp": user_temp_data})
 
 def set_state(chat_id, state, **kwargs):
     user_states[str(chat_id)] = state
     if kwargs:
         user_temp_data.setdefault(str(chat_id), {}).update(kwargs)
+    save_sessions()
 
 def get_state(chat_id): return user_states.get(str(chat_id))
 
 def clear_state(chat_id):
     user_states.pop(str(chat_id), None)
     user_temp_data.pop(str(chat_id), None)
+    save_sessions()
 
 def get_temp(chat_id): return user_temp_data.get(str(chat_id), {})
 
@@ -1688,6 +1695,10 @@ async def handle_callback(cb_obj):
             region_key = data.replace("region_", "")
             temp = get_temp(chat_id)
 
+            if is_busy:
+                answer_callback(cb_id, "")
+                send_tg(chat_id, "⚠️ يوجد طلب آخر قيد التنفيذ!"); return
+
             if "link" not in temp or "image" not in temp:
                 answer_callback(cb_id, "انتهت الجلسة")
                 send_tg(chat_id, "⚠️ انتهت الجلسة، أعد إرسال الرابط.")
@@ -1704,10 +1715,6 @@ async def handle_callback(cb_obj):
             else:
                 regions_list = [region_key]
                 region_text = region_key
-
-            if is_busy:
-                answer_callback(cb_id, "")
-                send_tg(chat_id, "⚠️ يوجد طلب آخر قيد التنفيذ!"); return
 
             answer_callback(cb_id, f"✅ {region_text}")
             link = temp["link"]; image = temp["image"]; image_name = temp["image_name"]
