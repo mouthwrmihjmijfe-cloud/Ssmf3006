@@ -20,3 +20,5 @@ routes:
   "https://{default}/":
     type: upstream
     upstream: "vless:http"
+    cache:
+      enabled: false
