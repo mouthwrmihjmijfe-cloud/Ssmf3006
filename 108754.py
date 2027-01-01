@@ -48,7 +48,7 @@ class Btn(InlineKeyboardButton):
 
 bot = telebot.TeleBot(TOKEN, num_threads=8)
 LOCK = threading.RLock()
-db = sqlite3.connect(os.path.join(DATA, "bot.db"), check_same_thread=False)
+db = sqlite3.connect(os.path.join(DATA, "hostbot.db"), check_same_thread=False)
 db.row_factory = sqlite3.Row
 PROCS = {}     # file_id -> Popen
 BUSY = set()   # ملفات في طور التشغيل/التثبيت
@@ -362,7 +362,7 @@ def admin_action(uid, parts):
             stop_file(f["id"])
         send(uid, "⛔ تم إيقاف كل الملفات")
     elif act == "backup":
-        with open(os.path.join(DATA, "bot.db"), "rb") as f:
+        with open(os.path.join(DATA, "hostbot.db"), "rb") as f:
             bot.send_document(uid, f)
     elif act in ("ok", "no"):
         fid = int(parts[2])
