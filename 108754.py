@@ -1,5 +1,3 @@
-
-
 import asyncio
 import html
 import os
@@ -27,6 +25,12 @@ COOKIES_FILE_PATH = "cookies.json"
 GCP_USER = ""
 GCP_PASS = ""
 HEADLESS = True
+
+# إعدادات المحاكاة القوية (تعمل تلقائياً بدون الحاجة لتغيير أي شيء)
+USE_CHROME_CHANNEL = True
+USE_NEW_HEADLESS = True
+PROXY_SERVER = ""  # اختياري: مثال "http://user:pass@host:port" إذا كان IP السيرفر محظوراً
+TIMEZONE_ID = "America/New_York"
 
 # ⚙️ الأوقات (مُقلّصة للنشر السريع)
 MAX_DEPLOY_TIME = 900
@@ -261,12 +265,41 @@ def load_cookies_data():
 MY_COOKIES = load_cookies_data()
 
 def fix_cookies_for_playwright(cookies):
-    valid_samesite = ["Strict", "Lax", "None"]
+    valid_samesite = {
+        "Strict": "Strict", "Lax": "Lax", "None": "None",
+        "strict": "Strict", "lax": "Lax", "no_restriction": "None", "none": "None"
+    }
+    allowed_keys = {"name", "value", "url", "domain", "path", "expires", "httpOnly", "secure", "sameSite"}
     cleaned = []
     for cookie in cookies:
-        c = cookie.copy()
-        if c.get("sameSite") not in valid_samesite:
-            if "sameSite" in c: del c["sameSite"]
+        if not isinstance(cookie, dict):
+            continue
+        if "name" not in cookie or "value" not in cookie:
+            continue
+        if not cookie.get("domain") and not cookie.get("url"):
+            continue
+        c = {}
+        for k, v in cookie.items():
+            if k == "expirationDate" and "expires" not in cookie:
+                if isinstance(v, (int, float)):
+                    c["expires"] = float(v)
+            elif k in allowed_keys:
+                c[k] = v
+        if "sameSite" in c:
+            ss = str(c["sameSite"])
+            if ss in valid_samesite:
+                c["sameSite"] = valid_samesite[ss]
+            else:
+                del c["sameSite"]
+        if c.get("sameSite") == "None":
+            c["secure"] = True
+        if "expires" in c:
+            try:
+                c["expires"] = float(c["expires"])
+            except Exception:
+                del c["expires"]
+        if not c.get("path") and "url" not in c:
+            c["path"] = "/"
         cleaned.append(c)
     return cleaned
 
@@ -456,14 +489,104 @@ def admin_containers_keyboard():
 # ══════════════════════════════════════════════════════════════
 class LoginRequiredError(Exception): pass
 
+def parse_proxy(proxy_url: str):
+    proxy_url = (proxy_url or "").strip()
+    if not proxy_url:
+        return None
+    from urllib.parse import urlparse, unquote
+    u = urlparse(proxy_url)
+    if not u.scheme or not u.hostname:
+        return {"server": proxy_url}
+    server = f"{u.scheme}://{u.hostname}" + (f":{u.port}" if u.port else "")
+    cfg = {"server": server}
+    if u.username:
+        cfg["username"] = unquote(u.username)
+    if u.password:
+        cfg["password"] = unquote(u.password)
+    return cfg
+
+async def launch_stealth_browser(p, width, height):
+    base_args = [
+        "--lang=en-US",
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-setuid-sandbox",
+        "--disable-blink-features=AutomationControlled",
+        f"--window-size={width},{height}",
+    ]
+    proxy_cfg = parse_proxy(PROXY_SERVER)
+    launch_candidates = []
+    if USE_CHROME_CHANNEL:
+        if HEADLESS and USE_NEW_HEADLESS:
+            launch_candidates.append(("chrome + headless=new", {"channel": "chrome", "headless": False, "args": base_args + ["--headless=new"]}))
+        launch_candidates.append(("chrome", {"channel": "chrome", "headless": HEADLESS, "args": base_args}))
+    if HEADLESS and USE_NEW_HEADLESS:
+        launch_candidates.append(("chromium + headless=new", {"headless": False, "args": base_args + ["--headless=new"]}))
+    launch_candidates.append(("chromium", {"headless": HEADLESS, "args": base_args}))
+
+    last_err = None
+    for label, opts in launch_candidates:
+        try:
+            opts = dict(opts)
+            opts["ignore_default_args"] = ["--enable-automation"]
+            if proxy_cfg:
+                opts["proxy"] = proxy_cfg
+            browser = await p.chromium.launch(**opts)
+            log_info(f"🌐 تم تشغيل المتصفح بوضع: {label}")
+            return browser
+        except Exception as e:
+            last_err = e
+            log_warn(f"تعذر تشغيل {label}: {str(e)[:80]}")
+    raise last_err
+
+async def create_stealth_context(browser, width, height):
+    ctx_kwargs = {
+        "locale": "en-US",
+        "timezone_id": TIMEZONE_ID,
+        "viewport": {"width": width, "height": height},
+        "screen": {"width": width, "height": height},
+        "is_mobile": False,
+        "has_touch": False,
+        "device_scale_factor": 1,
+        "color_scheme": "light",
+        "accept_downloads": True,
+    }
+    proxy_cfg = parse_proxy(PROXY_SERVER)
+    if proxy_cfg:
+        ctx_kwargs["proxy"] = proxy_cfg
+
+    # إزالة HeadlessChrome تلقائياً مع الحفاظ على رقم إصدار المتصفح الحقيقي
+    try:
+        probe_ctx = await browser.new_context()
+        probe_page = await probe_ctx.new_page()
+        native_ua = await probe_page.evaluate("() => navigator.userAgent")
+        await probe_ctx.close()
+        if native_ua and "HeadlessChrome/" in native_ua:
+            ctx_kwargs["user_agent"] = native_ua.replace("HeadlessChrome/", "Chrome/")
+    except Exception:
+        pass
+
+    context = await browser.new_context(**ctx_kwargs)
+
+    # تعديل خفيف وآمن بدون كسر كائنات المتصفح الأصلية (لتجنب كشف BotGuard)
+    await context.add_init_script("""
+        try {
+            if (navigator.webdriver === true) {
+                Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+            }
+            Object.defineProperty(navigator, 'languages', { get: () => ['en-US', 'en'] });
+        } catch (e) {}
+    """)
+    return context
+
 async def detect_couldnt_sign_in(page):
     try:
         txt = await page.inner_text("body")
-        if re.search(r"couldn't sign you in|contact your domain admin for help", txt, re.I):
+        if re.search(r"couldn['’]t sign you in|contact your domain admin for help", txt, re.I):
             return True
         headings = await page.locator("h1, #headingText, [role='heading']").all_inner_texts()
         for h in headings:
-            if "couldn't sign you in" in h.lower(): return True
+            if re.search(r"couldn['’]t sign you in", h, re.I): return True
     except Exception: pass
     return False
 
@@ -681,14 +804,21 @@ async def handle_google_login(page, email, password):
     try:
         email_input = page.locator("input#identifierId").first
         if await email_input.count() > 0 and await email_input.is_visible():
-            await email_input.fill(email)
+            await email_input.click()
+            await email_input.type(email, delay=random.randint(35, 75))
+            await asyncio.sleep(random.uniform(0.3, 0.7))
             await page.keyboard.press("Enter")
-            await asyncio.sleep(2)
+            try:
+                await page.locator("input[type='password']").first.wait_for(state="visible", timeout=10000)
+            except Exception:
+                await asyncio.sleep(2.5)
         pass_input = page.locator("input[type='password']").first
         if await pass_input.count() > 0 and await pass_input.is_visible():
-            await pass_input.fill(password)
+            await pass_input.click()
+            await pass_input.type(password, delay=random.randint(35, 75))
+            await asyncio.sleep(random.uniform(0.3, 0.7))
             await page.keyboard.press("Enter")
-            await asyncio.sleep(2.5)  # كان 3
+            await asyncio.sleep(3)
     except Exception: pass
 
 async def detect_robot_block(page):
@@ -816,50 +946,25 @@ async def run_deployment(console_link: str, target_chat_id: str, regions: list, 
     start_time = time.time()
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(
-            headless=True,
-            args=["--incognito", "--lang=en-US", "--no-sandbox", "--disable-gpu",
-                  "--disable-dev-shm-usage", "--disable-setuid-sandbox"]
-        )
-        # توليد إعدادات جهاز هاتف عشوائية عند كل عملية تشغيل
-        mobile_names = [n for n in ("Pixel 7", "Pixel 5", "Galaxy S9+", "Galaxy S8") if n in p.devices]
-        allowed_ctx_keys = {"user_agent", "viewport", "device_scale_factor", "is_mobile", "has_touch"}
-        if mobile_names:
-            chosen_device = random.choice(mobile_names)
-            raw_cfg = p.devices[chosen_device]
-            device_cfg = {k: v for k, v in raw_cfg.items() if k in allowed_ctx_keys}
-            device_cfg["locale"] = "en-US"
-            context = await browser.new_context(**device_cfg)
-            log_info(f"📱 تم اختيار محاكاة هاتف: {chosen_device}")
-        else:
-            fallback_models = [
-                ("Pixel 7", "13", 412, 915, 2.625),
-                ("SM-S918B", "14", 384, 854, 2.8125),
-                ("Pixel 6", "12", 412, 915, 2.625),
-            ]
-            model, android_ver, w, h, dpr = random.choice(fallback_models)
-            chrome_major = random.choice(["120", "122", "124", "126"])
-            ua = f"Mozilla/5.0 (Linux; Android {android_ver}; {model}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome_major}.0.0.0 Mobile Safari/537.36"
-            context = await browser.new_context(
-                locale="en-US",
-                viewport={"width": w, "height": h},
-                is_mobile=True,
-                has_touch=True,
-                device_scale_factor=dpr,
-                user_agent=ua,
-            )
-            log_info(f"📱 تم اختيار محاكاة هاتف افتراضية: {model} (Android {android_ver})")
+        # إعداد متصفح سطح مكتب حقيقي ومتناسق لتجاوز رفض الجلسة
+        width, height = random.choice([(1366, 768), (1440, 900), (1536, 864), (1920, 1080)])
+        browser = await launch_stealth_browser(p, width, height)
+        context = await create_stealth_context(browser, width, height)
+        log_info(f"🖥️ تم تجهيز سياق سطح مكتب حقيقي: {width}x{height}")
 
-        # تم تعطيل تحميل الكوكيز لتبقى الجلسة خفية ونظيفة
-        # if MY_COOKIES:
-        #     await context.add_cookies(fix_cookies_for_playwright(MY_COOKIES))
+        if MY_COOKIES:
+            try:
+                await context.add_cookies(fix_cookies_for_playwright(MY_COOKIES))
+                log_info(f"🍪 تم تحميل {len(MY_COOKIES)} كوكيز")
+            except Exception as ce:
+                log_warn(f"تعذر تحميل الكوكيز: {ce}")
 
         page = await context.new_page()
         _track_active(page=page, browser=browser, context=context)
 
         try:
             await page.goto(console_link, timeout=CONSOLE_LOAD_TIMEOUT * 1000, wait_until="domcontentloaded")
-            await asyncio.sleep(1)  # كان 2
+            await asyncio.sleep(2)
 
             if await detect_couldnt_sign_in(page): raise Exception("COULDNT_SIGN_IN")
             if await detect_robot_block(page): raise Exception("RECAPTCHA_BLOCKED")
@@ -1051,6 +1156,10 @@ async def run_deployment(console_link: str, target_chat_id: str, regions: list, 
         except Exception as e:
             err = str(e)
             elapsed_total = int(time.time() - start_time)
+            try:
+                log_err(f"{err} | URL: {page.url}")
+            except Exception:
+                pass
             add_history(target_chat_id, {
                 "url": console_link[:50], "region": ",".join(regions),
                 "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
