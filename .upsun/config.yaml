@@ -4,6 +4,7 @@ applications:
     variables:
       env:
         PLAYWRIGHT_BROWSERS_PATH: /app/pw
+        LD_LIBRARY_PATH: /app/libs/usr/lib/x86_64-linux-gnu:/app/libs/lib/x86_64-linux-gnu
     mounts:
       "data":
         source: storage
@@ -13,6 +14,13 @@ applications:
         set -e
         pip install -r requirements.txt
         python3 -m playwright install chromium
+        mkdir -p /tmp/apt/state/lists/partial /tmp/apt/cache/archives/partial libs
+        APT="apt-get -o Dir::State=/tmp/apt/state -o Dir::Cache=/tmp/apt/cache -o Debug::NoLocking=1"
+        $APT update
+        ASOUND=libasound2
+        if grep -q trixie /etc/os-release; then ASOUND=libasound2t64; fi
+        $APT install -y --download-only --no-install-recommends libnss3 libnspr4 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libpango-1.0-0 libcairo2 $ASOUND
+        for f in /tmp/apt/cache/archives/*.deb; do dpkg -x "$f" libs; done
     web:
       upstream:
         socket_family: tcp
