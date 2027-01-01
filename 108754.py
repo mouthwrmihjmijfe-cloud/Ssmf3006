@@ -1,3 +1,4 @@
+```python
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -825,13 +826,14 @@ async def run_deployment(console_link: str, target_chat_id: str, regions: list, 
     async with async_playwright() as p:
         browser = await p.chromium.launch(
             headless=True,
-            args=["--lang=en-US", "--no-sandbox", "--disable-gpu",
+            args=["--incognito", "--lang=en-US", "--no-sandbox", "--disable-gpu",
                   "--disable-dev-shm-usage", "--disable-setuid-sandbox"]
         )
         context = await browser.new_context(locale="en-US", viewport={'width': 1280, 'height': 720})
 
-        if MY_COOKIES:
-            await context.add_cookies(fix_cookies_for_playwright(MY_COOKIES))
+        # تم تعطيل تحميل الكوكيز لتبقى الجلسة خفية ونظيفة
+        # if MY_COOKIES:
+        #     await context.add_cookies(fix_cookies_for_playwright(MY_COOKIES))
 
         page = await context.new_page()
         _track_active(page=page, browser=browser, context=context)
@@ -1806,3 +1808,4 @@ if __name__ == "__main__":
     except Exception as e:
         log_err(f"خطأ رئيسي: {e}")
         sys.exit(1)
+```
