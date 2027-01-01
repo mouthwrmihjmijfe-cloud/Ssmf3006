@@ -1,3 +1,4 @@
+```python
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
@@ -828,7 +829,34 @@ async def run_deployment(console_link: str, target_chat_id: str, regions: list, 
             args=["--incognito", "--lang=en-US", "--no-sandbox", "--disable-gpu",
                   "--disable-dev-shm-usage", "--disable-setuid-sandbox"]
         )
-        context = await browser.new_context(locale="en-US", viewport={'width': 1280, 'height': 720})
+        # توليد إعدادات جهاز هاتف عشوائية عند كل عملية تشغيل
+        mobile_names = [n for n in ("Pixel 7", "Pixel 5", "Galaxy S9+", "Galaxy S8") if n in p.devices]
+        allowed_ctx_keys = {"user_agent", "viewport", "device_scale_factor", "is_mobile", "has_touch"}
+        if mobile_names:
+            chosen_device = random.choice(mobile_names)
+            raw_cfg = p.devices[chosen_device]
+            device_cfg = {k: v for k, v in raw_cfg.items() if k in allowed_ctx_keys}
+            device_cfg["locale"] = "en-US"
+            context = await browser.new_context(**device_cfg)
+            log_info(f"📱 تم اختيار محاكاة هاتف: {chosen_device}")
+        else:
+            fallback_models = [
+                ("Pixel 7", "13", 412, 915, 2.625),
+                ("SM-S918B", "14", 384, 854, 2.8125),
+                ("Pixel 6", "12", 412, 915, 2.625),
+            ]
+            model, android_ver, w, h, dpr = random.choice(fallback_models)
+            chrome_major = random.choice(["120", "122", "124", "126"])
+            ua = f"Mozilla/5.0 (Linux; Android {android_ver}; {model}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chrome_major}.0.0.0 Mobile Safari/537.36"
+            context = await browser.new_context(
+                locale="en-US",
+                viewport={"width": w, "height": h},
+                is_mobile=True,
+                has_touch=True,
+                device_scale_factor=dpr,
+                user_agent=ua,
+            )
+            log_info(f"📱 تم اختيار محاكاة هاتف افتراضية: {model} (Android {android_ver})")
 
         # تم تعطيل تحميل الكوكيز لتبقى الجلسة خفية ونظيفة
         # if MY_COOKIES:
@@ -1807,3 +1835,4 @@ if __name__ == "__main__":
     except Exception as e:
         log_err(f"خطأ رئيسي: {e}")
         sys.exit(1)
+```
